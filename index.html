@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Lịch ôn xe thiết bị</title>
+<style>
+:root{--bg:#f6f7f5;--card:#fff;--ink:#1d2520;--mute:#5d6a62;--line:#d9dfda;--acc:#1f6b45;--acc-soft:#e4f0e8;--err:#a92a1f;--err-soft:#fbe9e7;--warn:#7d5600;--warn-soft:#fdf3dc}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Segoe UI",system-ui,sans-serif}
+main{max-width:960px;margin:0 auto;padding:32px 20px 64px}
+h1{font-size:26px;margin:0 0 4px}
+h2{font-size:18px;margin:0 0 12px}
+p{margin:0 0 12px}
+.mute{color:var(--mute);font-size:14px}
+section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:20px;margin-top:20px}
+#drop{border:2px dashed #a9b8ae;border-radius:8px;padding:28px 16px;text-align:center}
+#drop.over{background:var(--acc-soft);border-color:var(--acc)}
+button,.btn{display:inline-block;font:inherit;font-weight:600;border-radius:8px;padding:10px 18px;border:1px solid var(--acc);background:var(--acc);color:#fff;cursor:pointer}
+button.alt{background:#fff;color:var(--acc)}
+button:disabled{background:#e7eae8;border-color:#d0d6d2;color:#7b867f;cursor:not-allowed}
+input[type=file]{position:absolute;opacity:0;width:1px;height:1px}
+input[type=file]:focus-visible+label,button:focus-visible,select:focus-visible{outline:3px solid #7db696;outline-offset:2px}
+label.row{display:flex;gap:10px;align-items:baseline;padding:8px 0;border-top:1px solid var(--line);cursor:pointer}
+label.row:first-child{border-top:0}
+label.row span:last-child{margin-left:auto;text-align:right}
+.msg{border-radius:8px;padding:12px 14px;margin-top:12px}
+.msg ul{margin:6px 0 0;padding-left:20px}
+.msg li{margin:4px 0}
+.err{background:var(--err-soft);color:var(--err)}
+.warn{background:var(--warn-soft);color:var(--warn)}
+.ok{background:var(--acc-soft);color:var(--acc)}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{border:1px solid var(--line);padding:6px 10px;text-align:center;white-space:nowrap}
+th,td.day{background:var(--acc-soft);font-weight:600}
+td.sum{color:var(--err);font-weight:600}
+tr.bad td{background:var(--err-soft);color:var(--err)}
+.block{margin-top:20px}
+.block h3{font-size:16px;margin:0 0 8px}
+select{font:inherit;padding:8px 10px;border-radius:8px;border:1px solid #a9b8ae;background:#fff;max-width:100%}
+.bar{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<h1>Lịch ôn xe thiết bị</h1>
+<p class="mute">Import file lịch tập, kiểm tra trùng lịch, rồi xuất file thông báo cho giáo viên. Dữ liệu chỉ xử lý trên máy này, không gửi đi đâu.</p>
+
+<section>
+<h2>1. Import lịch ôn xe</h2>
+<div id="drop">
+<p>Kéo file <b>LỊCH TẬP XE THIẾT BỊ (.xlsx)</b> vào đây, hoặc</p>
+<input type="file" id="file" accept=".xlsx"><label class="btn" for="file">Chọn file</label>
+<p id="fname" class="mute" style="margin:12px 0 0"></p>
+</div>
+<div id="readErr" class="msg err" role="alert" hidden></div>
+</section>
+
+<section id="sSheets" hidden>
+<h2>2. Chọn sheet để lấy lịch</h2>
+<p class="mute">Trang tự chọn kỳ sát hạch mới nhất. Mỗi hạng chỉ lấy một sheet.</p>
+<div id="sheets"></div>
+</section>
+
+<section id="sCheck" hidden>
+<h2>3. Kiểm tra</h2>
+<div id="stats"></div>
+<div id="issues" aria-live="polite"></div>
+</section>
+
+<section id="sExport" hidden>
+<h2>4. Xuất file thông báo</h2>
+<label id="forceBox" class="bar" style="margin-bottom:12px" hidden><input type="checkbox" id="force"> Tôi đã xem các lỗi trên và vẫn muốn xuất file</label>
+<div class="bar">
+<button id="exAll">Xuất file thông báo</button>
+<button id="exEach" class="alt">Xuất mỗi giáo viên một sheet</button>
+</div>
+<p id="done" class="mute" role="status" style="margin:12px 0 0"></p>
+</section>
+
+<section id="sView" hidden>
+<div class="bar"><h2 style="margin:0">Xem trước</h2>
+<select id="who" aria-label="Chọn giáo viên"></select></div>
+<div id="view"></div>
+</section>
+</main>
+
+<script>
+'use strict';
+/* ---------- Tiện ích ---------- */
+const $ = id => document.getElementById(id);
+const clean = s => String(s ?? '').normalize('NFC').replace(/\s+/g, ' ').trim();
+const up = s => clean(s).toUpperCase();
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const colNum = ref => [...ref.match(/^[A-Z]+/)[0]].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0);
+const colName = n => { let s = ''; while (n) { s = String.fromCharCode(65 + (n - 1) % 26) + s; n = Math.floor((n - 1) / 26); } return s; };
+const hm = m => Math.floor(m / 60) + 'H' + (m % 60 ? String(m % 60).padStart(2, '0') : '');
+const num = n => String(Math.round(n * 100) / 100).replace('.', ',');
+const sum = a => a.reduce((x, y) => x + y, 0);
+const WD = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
+const dayKey = (d, m, y) => `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+const dmy = k => k.split('-').reverse().join('/');
+const weekday = k => WD[new Date(k + 'T00:00:00Z').getUTCDay()];
+const dayTitle = k => `Ngày ${dmy(k)} (${weekday(k)})`;
+
+/* ---------- Đọc .xlsx ---------- */
+async function unzip(buf) {
+  const v = new DataView(buf), u = new Uint8Array(buf), td = new TextDecoder();
+  let e = buf.byteLength - 22;
+  while (e >= 0 && v.getUint32(e, true) !== 0x06054b50) e--;
+  if (e < 0) throw new Error('Đây không phải file .xlsx. Nếu là file .xls, hãy mở bằng Excel và lưu lại dạng .xlsx.');
+  let p = v.getUint32(e + 16, true);
+  const files = {};
+  for (let i = v.getUint16(e + 10, true); i > 0; i--) {
+    const nl = v.getUint16(p + 28, true);
+    files[td.decode(u.subarray(p + 46, p + 46 + nl))] = {m: v.getUint16(p + 10, true), size: v.getUint32(p + 20, true), at: v.getUint32(p + 42, true)};
+    p += 46 + nl + v.getUint16(p + 30, true) + v.getUint16(p + 32, true);
+  }
+  return async name => {
+    const f = files[name];
+    if (!f) return null;
+    const s = f.at + 30 + v.getUint16(f.at + 26, true) + v.getUint16(f.at + 28, true);
+    const raw = u.subarray(s, s + f.size);
+    const txt = f.m === 0 ? td.decode(raw) : await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
+    return new DOMParser().parseFromString(txt, 'application/xml');
+  };
+}
+const tags = (n, t) => [...n.getElementsByTagNameNS('*', t)];
+const textOf = n => tags(n, 't').filter(t => t.parentNode.localName !== 'rPh').map(t => t.textContent).join('');
+
+async function readWorkbook(buf) {
+  const get = await unzip(buf);
+  const wb = await get('xl/workbook.xml');
+  if (!wb) throw new Error('Không đọc được nội dung file Excel này.');
+  const rel = {};
+  for (const r of tags(await get('xl/_rels/workbook.xml.rels'), 'Relationship')) rel[r.getAttribute('Id')] = r.getAttribute('Target');
+  const ssDoc = await get('xl/sharedStrings.xml');
+  const ss = ssDoc ? tags(ssDoc, 'si').map(textOf) : [];
+  const out = [];
+  for (const s of tags(wb, 'sheet')) {
+    const id = [...s.attributes].find(a => a.localName === 'id' && a.name !== 'id').value;
+    const t = rel[id] || '';
+    const doc = await get(t.startsWith('/') ? t.slice(1) : 'xl/' + t);
+    if (!doc) continue;
+    const cells = new Map(); let maxR = 0;
+    for (const c of tags(doc, 'c')) {
+      const ref = c.getAttribute('r'), ty = c.getAttribute('t');
+      const vn = tags(c, 'v')[0];
+      const val = ty === 'inlineStr' ? textOf(c) : vn ? (ty === 's' ? ss[+vn.textContent] : vn.textContent) : '';
+      if (clean(val) === '') continue;
+      const r = +ref.match(/\d+/)[0];
+      cells.set(r + ',' + colNum(ref), val); maxR = Math.max(maxR, r);
+    }
+    const merges = tags(doc, 'mergeCell').map(m => {
+      const [a, b = a] = m.getAttribute('ref').split(':');
+      return {c1: colNum(a), r1: +a.match(/\d+/)[0], c2: colNum(b), r2: +b.match(/\d+/)[0]};
+    });
+    out.push({name: clean(s.getAttribute('name')), hidden: (s.getAttribute('state') || 'visible') !== 'visible', cells, merges, maxR});
+  }
+  return out;
+}
+
+/* ---------- Hiểu nội dung lịch tập ---------- */
+const baseName = g => g.replace(/\s*\(.*$/, '');
+const isCenter = g => /^T /.test(g);
+const groupOf = g => { const b = baseName(g); return !isCenter(b) ? b : / TN$/.test(b) ? 'Giáo viên TN' : / VL$/.test(b) ? 'Giáo viên VL' : 'Giáo viên trung tâm khác'; };
+
+function parseTime(t) {
+  const m = up(t).match(/^(\d{1,2})\s*H\s*(\d{2})?\s*[-–—]\s*(\d{1,2})\s*H\s*(\d{2})?$/);
+  return m && [+m[1] * 60 + +(m[2] || 0), +m[3] * 60 + +(m[4] || 0)];
+}
+
+function parseSheet(ws) {
+  const at = (r, c) => clean(ws.cells.get(r + ',' + c));
+  const rank = (up(ws.name).match(/\b(B1|B2|C1)\b/) || [])[1];
+  if (!rank) return null;
+  const s = {name: ws.name, hidden: ws.hidden, rank, exam: null, rows: [], issues: [], declared: {}};
+  const heads = [];
+  for (const [k, v] of ws.cells) {
+    const [r, c] = k.split(',').map(Number), t = up(v);
+    const ex = t.match(/SÁT HẠCH\D*(\d{1,2})[\/.](\d{1,2})[\/.](\d{4})/);
+    if (ex && !s.exam) s.exam = dayKey(+ex[1], +ex[2], +ex[3]);
+    if (t === 'SỐ XE' && up(at(r, c + 1)) === 'GIÁO VIÊN') heads.push([r, c]);
+    if (/^GV (TT|NGOÀI)$/.test(t) && /^TỔNG GIỜ/.test(up(at(r, c + 2))))
+      for (let i = r + 1; i <= r + 30 && !/TỔNG|SL HV/.test(up(at(i, c)) + up(at(i, c + 1))); i++) {
+        const g = up(at(i, c)), h = +at(i, c + 2);
+        if (g && h) s.declared[g] = (s.declared[g] || 0) + h;
+      }
+  }
+  for (const [hr, c] of heads) {
+    const dt = at(hr - 1, c), dm = dt.match(/(\d{1,2})[\/.](\d{1,2})[\/.](\d{4})/);
+    const day = dm ? dayKey(+dm[1], +dm[2], +dm[3]) : null;
+    const add = (lv, r, msg) => s.issues.push({lv, msg: `${ws.name}, ô ${colName(c)}${r}: ${msg}`});
+    let car = '', dayRows = 0, dayHours = 0;
+    for (let r = hr + 1; r <= ws.maxR; r++) {
+      const x = up(at(r, c)), g = up(at(r, c + 1)), t = at(r, c + 2), h = at(r, c + 3);
+      if (/^(\d+|[^A-Z\d]+)\s*XE$/.test(x)) {
+        if (dayRows && h !== '' && Math.abs(+h - dayHours) > 0.001) add('warn', r, `tổng ngày ghi ${h} giờ nhưng cộng các lượt được ${num(dayHours)} giờ`);
+        break;
+      }
+      if (/^TỔNG/.test(x)) break;
+      if (x) car = x.replace(/^XE\s*(\d)$/, 'XE 0$1');
+      if (!g && !t) { if (x) add('warn', r, `${x} chưa có giáo viên và giờ`); continue; }
+      const cell = `${colName(c)}${r}`;
+      if (!x && car && !ws.merges.some(m => m.c1 <= c && c <= m.c2 && m.r1 < r && r <= m.r2)) add('warn', r, `ô số xe để trống và không gộp ô, đang hiểu là ${car}`);
+      const tm = parseTime(t);
+      if (!car) { add('err', r, 'thiếu số xe'); continue; }
+      if (!g) { add('err', r, `${car} ${t} thiếu giáo viên`); continue; }
+      if (!tm) { add('err', r, `${car}, ${g}: không đọc được giờ "${t}"`); continue; }
+      if (tm[1] <= tm[0]) { add('err', r, `${car}, ${g}: giờ kết thúc phải sau giờ bắt đầu (${t})`); continue; }
+      if (!day) { add('err', r, `không đọc được ngày của cột này ("${dt}")`); break; }
+      const hours = (tm[1] - tm[0]) / 60;
+      if (h !== '' && Math.abs(+h - hours) > 0.001) add('warn', r, `${car}, ${g} ${t}: ghi ${h} giờ nhưng tính ra ${num(hours)} giờ. File xuất dùng ${num(hours)} giờ`);
+      if (tm[0] < 420 || tm[1] > 1140) add('warn', r, `${car}, ${g}: ${t} nằm ngoài khung 7H-19H`);
+      s.rows.push({day, rank, car, gv: g, from: tm[0], to: tm[1], hours, src: `${ws.name}, ô ${cell}`});
+      dayRows++; dayHours += h !== '' && !isNaN(+h) ? +h : hours;
+    }
+    if (dayRows && day) {
+      const w = dt.match(/\((T\s?\d|CN)\)/i);
+      if (w && up(w[1]).replace(' ', '') !== weekday(day)) add('err', hr - 1, `"${dt}" sai thứ, ngày ${dmy(day)} là ${weekday(day)}`);
+      const gap = s.exam ? (Date.parse(s.exam) - Date.parse(day)) / 864e5 : 0;
+      if (gap < 0 || gap > 31) add('err', hr - 1, `ngày ôn ${dmy(day)} không hợp với kỳ sát hạch ${dmy(s.exam)}`);
+    }
+  }
+  return s.rows.length ? s : null;
+}
+
+function checkAll(sel) {
+  const iss = sel.flatMap(s => s.issues), rows = sel.flatMap(s => s.rows);
+  rows.forEach(r => r.bad = false);
+  if (new Set(sel.map(s => s.exam)).size > 1) iss.push({lv: 'err', msg: 'Các sheet đang chọn thuộc nhiều kỳ sát hạch khác nhau'});
+  const hit = (a, b) => a.day === b.day && a.from < b.to && b.from < a.to;
+  const say = r => `${r.gv} ${hm(r.from)}-${hm(r.to)} (${r.src})`;
+  for (let i = 0; i < rows.length; i++) for (let j = i + 1; j < rows.length; j++) {
+    const a = rows[i], b = rows[j];
+    if (!hit(a, b)) continue;
+    if (a.car === b.car) { iss.push({lv: 'err', msg: `Trùng xe ${a.car} ngày ${dmy(a.day)}: ${say(a)} và ${say(b)}`}); a.bad = b.bad = true; }
+    else if (isCenter(a.gv) && baseName(a.gv) === baseName(b.gv)) {
+      const help = /\(.*HT.*\)/.test(a.gv + b.gv); // tên kèm "(... HT)": có người khác hỗ trợ
+      iss.push({lv: help ? 'warn' : 'err', msg: `Trùng giờ giáo viên ngày ${dmy(a.day)}: ${a.car} ${say(a)} và ${b.car} ${say(b)}`});
+      if (!help) a.bad = b.bad = true;
+    }
+  }
+  for (const s of sel) for (const [g, h] of Object.entries(s.declared)) {
+    const real = sum(s.rows.filter(r => r.gv === g).map(r => r.hours));
+    if (real && Math.abs(real - h) > 0.001) iss.push({lv: 'warn', msg: `${s.name}: bảng thống kê ghi ${g} ${num(h)} giờ, cộng lịch được ${num(real)} giờ`});
+  }
+  for (const k of ['B1', 'B2', 'C1']) if (!sel.some(s => s.rank === k)) iss.push({lv: 'warn', msg: `Chưa chọn sheet nào cho hạng ${k}`});
+  return {rows, iss};
+}
+
+/* ---------- Dựng bảng thông báo ---------- */
+function buildBlocks(rows, keyFn) {
+  const order = ['Giáo viên TN', 'Giáo viên VL', 'Giáo viên trung tâm khác'];
+  const pos = k => { const i = order.indexOf(k); return i < 0 ? 9 : i; };
+  const map = new Map();
+  for (const r of rows) { const k = keyFn(r.gv); map.has(k) ? map.get(k).push(r) : map.set(k, [r]); }
+  return [...map].sort((a, b) => pos(a[0]) - pos(b[0]) || a[0].localeCompare(b[0], 'vi')).map(([name, rs]) => {
+    rs.sort((a, b) => a.day.localeCompare(b.day) || a.rank.localeCompare(b.rank) || a.car.localeCompare(b.car, 'vi', {numeric: true}) || a.from - b.from);
+    const days = [...new Set(rs.map(r => r.day))].map(d => ({day: d, rows: rs.filter(r => r.day === d)}));
+    const total = 'TỔNG: ' + ['B1', 'B2', 'C1'].map(k => [sum(rs.filter(r => r.rank === k).map(r => r.hours)), k]).filter(x => x[0]).map(x => num(x[0]) + x[1]).join(' + ');
+    return {name, days, total};
+  });
+}
+const HEAD = ['HẠNG', 'SỐ XE', 'GIÁO VIÊN', 'THỜI GIAN', 'SỐ GIỜ'];
+const line = r => [r.rank, r.car, r.gv, `${hm(r.from)}-${hm(r.to)}`, r.hours];
+
+/* ---------- Ghi .xlsx ---------- */
+const CRC = Array.from({length: 256}, (_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n >>> 0; });
+function zip(files) {
+  const te = new TextEncoder(), parts = [], dir = []; let at = 0;
+  for (const [name, txt] of files) {
+    const n = te.encode(name), d = te.encode(txt);
+    let crc = -1; for (const b of d) crc = CRC[(crc ^ b) & 255] ^ (crc >>> 8); crc = (crc ^ -1) >>> 0;
+    const h = (sig, extra) => { const v = new DataView(new ArrayBuffer(extra ? 46 : 30)); let o = 0; const w2 = x => { v.setUint16(o, x, true); o += 2; }, w4 = x => { v.setUint32(o, x, true); o += 4; };
+      w4(sig); if (extra) w2(20); w2(20); w2(0x800); w2(0); w2(0); w2(0x5c21); w4(crc); w4(d.length); w4(d.length); w2(n.length); w2(0); if (extra) { w2(0); w2(0); w2(0); w4(0); w4(at); } return new Uint8Array(v.buffer); };
+    dir.push(h(0x02014b50, true), n);
+    parts.push(h(0x04034b50, false), n, d); at += 30 + n.length + d.length;
+  }
+  const size = sum(dir.map(x => x.length)), v = new DataView(new ArrayBuffer(22));
+  v.setUint32(0, 0x06054b50, true); v.setUint16(8, files.length, true); v.setUint16(10, files.length, true); v.setUint32(12, size, true); v.setUint32(16, at, true);
+  return new Blob([...parts, ...dir, new Uint8Array(v.buffer)], {type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+}
+const XH = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n', NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main', RN = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships', PK = 'http://schemas.openxmlformats.org/package/2006';
+// Kiểu ô: 1 tiêu đề (nền xanh, đậm), 2 dòng thường, 3 dòng tổng (đỏ, đậm)
+const STYLES = XH + `<styleSheet xmlns="${NS}"><fonts count="4"><font><sz val="12"/><name val="Times New Roman"/></font><font><b/><sz val="12"/><name val="Times New Roman"/></font><font><b/><sz val="12"/><color rgb="FFFF0000"/><name val="Times New Roman"/></font><font><b/><sz val="14"/><name val="Times New Roman"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFE2EFDA"/></patternFill></fill></fills><borders count="2"><border/><border><left style="thin"/><right style="thin"/><top style="thin"/><bottom style="thin"/></border></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="5"><xf/>` +
+  [[1, 2, 1], [0, 0, 1], [2, 0, 1], [3, 0, 0]].map(([f, l, b]) => `<xf fontId="${f}" fillId="${l}" borderId="${b}" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>`).join('') + '</cellXfs></styleSheet>';
+
+function sheetXml(blocks, title) {
+  const out = [], merges = []; let r = 1;
+  const cell = (c, v, s) => `<c r="${colName(c)}${r}" s="${s}"` + (v === '' ? '/>' : typeof v === 'number' ? `><v>${v}</v></c>` : ` t="inlineStr"><is><t>${esc(v)}</t></is></c>`);
+  const put = cells => { out.push(`<row r="${r}" ht="15.75" customHeight="1">${cells}</row>`); r++; };
+  const wide = (v, s) => { merges.push(`A${r}:E${r}`); put([1, 2, 3, 4, 5].map(c => cell(c, c === 1 ? v : '', s)).join('')); };
+  if (title) { wide(title, 4); r++; }
+  blocks.forEach((b, i) => {
+    if (i) r += 4;
+    b.days.forEach((d, j) => {
+      wide(dayTitle(d.day), 1);
+      if (!j) put(HEAD.map((h, c) => cell(c + 1, h, 1)).join(''));
+      d.rows.forEach(x => put(line(x).map((v, c) => cell(c + 1, v, 2)).join('')));
+    });
+    wide(b.total, 3);
+  });
+  return XH + `<worksheet xmlns="${NS}"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><cols><col min="1" max="1" width="10.5" customWidth="1"/><col min="2" max="4" width="16" customWidth="1"/><col min="5" max="5" width="10.5" customWidth="1"/></cols><sheetData>${out.join('')}</sheetData><mergeCells count="${merges.length}">${merges.map(m => `<mergeCell ref="${m}"/>`).join('')}</mergeCells><printOptions horizontalCentered="1"/><pageSetup paperSize="9" orientation="portrait" fitToWidth="1" fitToHeight="0"/></worksheet>`;
+}
+function makeXlsx(sheets) {
+  const ids = sheets.map((_, i) => i + 1);
+  return zip([
+    ['[Content_Types].xml', XH + `<Types xmlns="${PK}/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${ids.map(i => `<Override PartName="/xl/worksheets/sheet${i}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}</Types>`],
+    ['_rels/.rels', XH + `<Relationships xmlns="${PK}/relationships"><Relationship Id="rId1" Type="${RN}/officeDocument" Target="xl/workbook.xml"/></Relationships>`],
+    ['xl/workbook.xml', XH + `<workbook xmlns="${NS}" xmlns:r="${RN}"><sheets>${sheets.map((s, i) => `<sheet name="${esc(s.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets></workbook>`],
+    ['xl/_rels/workbook.xml.rels', XH + `<Relationships xmlns="${PK}/relationships">${ids.map(i => `<Relationship Id="rId${i}" Type="${RN}/worksheet" Target="worksheets/sheet${i}.xml"/>`).join('')}<Relationship Id="rId${ids.length + 1}" Type="${RN}/styles" Target="styles.xml"/></Relationships>`],
+    ['xl/styles.xml', STYLES],
+    ...sheets.map((s, i) => [`xl/worksheets/sheet${i + 1}.xml`, s.xml])
+  ]);
+}
+
+/* ---------- Giao diện ---------- */
+const st = {sheets: [], pick: new Set(), rows: [], iss: []};
+const KIND = n => /CHÍNH THỨC/.test(up(n)) ? 0 : /DỰ KIẾN/.test(up(n)) ? 1 : 2;
+
+async function load(file) {
+  $('readErr').hidden = true; $('done').textContent = ''; $('force').checked = false;
+  for (const id of ['sSheets', 'sCheck', 'sExport', 'sView']) $(id).hidden = true;
+  $('fname').textContent = 'Đang đọc ' + file.name + '…';
+  try {
+    st.sheets = (await readWorkbook(await file.arrayBuffer())).map(parseSheet).filter(Boolean);
+    if (!st.sheets.length) throw new Error('Không tìm thấy lịch trong file. Cần có sheet tên chứa B1, B2 hoặc C1, với các cột Số xe, Giáo viên, Thời gian, Số giờ.');
+    const last = st.sheets.map(s => s.exam || '').sort().at(-1);
+    st.pick = new Set();
+    for (const k of ['B1', 'B2', 'C1']) {
+      const c = st.sheets.filter(s => s.rank === k && (s.exam || '') === last && !s.hidden).sort((a, b) => KIND(a.name) - KIND(b.name))[0];
+      if (c) st.pick.add(c);
+    }
+    $('fname').textContent = 'Đã đọc: ' + file.name;
+    $('sSheets').hidden = false;
+    drawSheets(); refresh();
+  } catch (e) {
+    $('fname').textContent = '';
+    $('readErr').textContent = 'Chưa import được. ' + e.message; $('readErr').hidden = false;
+  }
+}
+function drawSheets() {
+  const box = $('sheets'); box.textContent = '';
+  [...st.sheets].sort((a, b) => (b.exam || '').localeCompare(a.exam || '')).forEach(s => {
+    const l = document.createElement('label'); l.className = 'row';
+    l.innerHTML = `<input type="checkbox"><span>${esc(s.name)}</span><span class="mute">Kỳ ${s.exam ? dmy(s.exam) : 'không rõ'}, ${s.rows.length} lượt, ${num(sum(s.rows.map(r => r.hours)))} giờ</span>`;
+    const i = l.firstChild; i.checked = st.pick.has(s);
+    i.onchange = () => {
+      if (i.checked) { for (const o of [...st.pick]) if (o.rank === s.rank) st.pick.delete(o); st.pick.add(s); } else st.pick.delete(s);
+      $('force').checked = false; $('done').textContent = ''; drawSheets(); refresh();
+    };
+    box.append(l);
+  });
+}
+function refresh() {
+  const sel = st.sheets.filter(s => st.pick.has(s)), on = sel.length > 0;
+  for (const id of ['sCheck', 'sExport', 'sView']) $(id).hidden = !on;
+  if (!on) return;
+  Object.assign(st, checkAll(sel)); st.exam = sel[0].exam;
+  const by = k => num(sum(st.rows.filter(r => r.rank === k).map(r => r.hours)));
+  $('stats').innerHTML = `<p><b>${st.rows.length} lượt, ${new Set(st.rows.map(r => r.gv)).size} giáo viên, ${num(sum(st.rows.map(r => r.hours)))} giờ</b> (B1 ${by('B1')}, B2 ${by('B2')}, C1 ${by('C1')})</p>`;
+  const list = (lv, cls, title) => { const a = st.iss.filter(i => i.lv === lv); return a.length ? `<div class="msg ${cls}"><b>${a.length} ${title}</b><ul>${a.map(i => `<li>${esc(i.msg)}</li>`).join('')}</ul></div>` : ''; };
+  const errs = st.iss.some(i => i.lv === 'err');
+  $('issues').innerHTML = list('err', 'err', 'lỗi cần sửa trong file lịch tập, rồi import lại') + list('warn', 'warn', 'điểm cần xem lại') || '<div class="msg ok"><b>Không có lỗi.</b> Không trùng xe, không trùng giờ giáo viên trung tâm, số giờ khớp.</div>';
+  $('forceBox').hidden = !errs; gate();
+  const cur = $('who').value, names = [...new Set(st.rows.map(r => r.gv))].sort((a, b) => a.localeCompare(b, 'vi'));
+  $('who').innerHTML = '<option value="">Tất cả giáo viên</option>' + names.map(n => `<option>${esc(n)}</option>`).join('');
+  if (names.includes(cur)) $('who').value = cur;
+  drawView();
+}
+const gate = () => { $('exAll').disabled = $('exEach').disabled = st.iss.some(i => i.lv === 'err') && !$('force').checked; };
+function drawView() {
+  const w = $('who').value;
+  const bl = w ? buildBlocks(st.rows.filter(r => r.gv === w), g => g) : buildBlocks(st.rows, groupOf);
+  $('view').innerHTML = bl.map(b => `<div class="block"><h3>${esc(b.name)}</h3><div class="scroll"><table><tr>${HEAD.map(h => `<th>${h}</th>`).join('')}</tr>${b.days.map(d => `<tr><td class="day" colspan="5">${dayTitle(d.day)}</td></tr>` + d.rows.map(r => `<tr${r.bad ? ' class="bad"' : ''}>${line(r).map(v => `<td>${esc(typeof v === 'number' ? num(v) : v)}</td>`).join('')}</tr>`).join('')).join('')}<tr><td class="sum" colspan="5">${esc(b.total)}</td></tr></table></div></div>`).join('');
+}
+function save(sheets, tail) {
+  const name = `THÔNG BÁO LỊCH ÔN XE THIẾT BỊ - KỲ ${st.exam ? dmy(st.exam).replaceAll('/', '.') : 'KHÔNG RÕ'}${tail}.xlsx`;
+  const a = document.createElement('a'); a.href = URL.createObjectURL(makeXlsx(sheets)); a.download = name;
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  $('done').textContent = `Đã xuất "${name}". Xem trong thư mục Tải xuống (Downloads).`;
+}
+$('exAll').onclick = () => save([{name: st.exam ? dmy(st.exam).slice(0, 5).replace('/', '.') : 'THÔNG BÁO', xml: sheetXml(buildBlocks(st.rows, groupOf))}], '');
+$('exEach').onclick = () => {
+  const used = new Set();
+  save(buildBlocks(st.rows, g => g).map(b => {
+    const base = b.name.replace(/[\[\]:*?\/\\']/g, ' ').slice(0, 28); let n = base, i = 2;
+    while (used.has(n)) n = base + ' ' + i++;
+    used.add(n); return {name: n, xml: sheetXml([b], 'LỊCH ÔN XE THIẾT BỊ: ' + b.name)};
+  }), ' - TỪNG GIÁO VIÊN');
+};
+$('force').onchange = gate; $('who').onchange = drawView;
+$('file').onchange = e => { const f = e.target.files[0]; if (f) load(f); e.target.value = ''; };
+const dz = $('drop');
+addEventListener('dragover', e => e.preventDefault()); addEventListener('drop', e => e.preventDefault());
+dz.ondragover = () => dz.classList.add('over'); dz.ondragleave = () => dz.classList.remove('over');
+dz.ondrop = e => { dz.classList.remove('over'); const f = e.dataTransfer.files[0]; if (f) load(f); };
+</script>
+</body>
+</html>
